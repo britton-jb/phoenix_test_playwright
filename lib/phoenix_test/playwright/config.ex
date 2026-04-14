@@ -3,6 +3,13 @@ screenshot_opts_schema = [
   omit_background: [type: :boolean, default: false]
 ]
 
+record_video_opts_schema = [
+  size: [
+    type: :map,
+    doc: "Video dimensions as `%{width: integer, height: integer}`. Defaults to viewport scaled to 800x800."
+  ]
+]
+
 browsers = ~w(android chromium electron firefox webkit)a
 
 # styler:sort
@@ -127,6 +134,20 @@ schema_opts = [
     type_doc: "`module | false`",
     doc: "`false` to disable, or a module that implements the `PlaywrightEx.JsLogger` behaviour."
   ],
+  record_video: [
+    default: false,
+    type: {:or, [:boolean, non_empty_keyword_list: record_video_opts_schema]},
+    type_doc: "`boolean/0 | Keyword.t/0`",
+    doc: """
+    Record video of the browser session. Either a boolean or a keyword list:
+
+    #{NimbleOptions.docs(record_video_opts_schema, nest_level: 1)}
+    """
+  ],
+  record_video_dir: [
+    default: "videos",
+    type: :string
+  ],
   screenshot: [
     default: false,
     type: {:or, [:boolean, non_empty_keyword_list: screenshot_opts_schema]},
@@ -183,7 +204,10 @@ schema_opts = [
 schema = NimbleOptions.new!(schema_opts)
 
 setup_all_keys = ~w(browser_pool browser browser_launch_opts browser_launch_timeout executable_path headless slow_mo)a
-setup_keys = ~w(accept_dialogs ecto_sandbox_stop_owner_delay screenshot trace browser_context_opts browser_page_opts)a
+
+setup_keys =
+  ~w(accept_dialogs ecto_sandbox_stop_owner_delay record_video screenshot trace browser_context_opts browser_page_opts)a
+
 merge_global_into_browser_pool_keys = ~w(browser browser_launch_opts browser_launch_timeout headless slow_mo)a
 
 defmodule PhoenixTest.Playwright.Config do
@@ -206,6 +230,7 @@ defmodule PhoenixTest.Playwright.Config do
   @schema schema
   @schema_opts schema_opts
   @screenshot_opts_schema screenshot_opts_schema
+  @record_video_opts_schema record_video_opts_schema
   @setup_all_keys setup_all_keys
   @merge_global_into_browser_pool_keys merge_global_into_browser_pool_keys
   @setup_keys setup_keys
@@ -267,6 +292,7 @@ defmodule PhoenixTest.Playwright.Config do
   end
 
   defp normalize(:screenshot, true), do: NimbleOptions.validate!([], @screenshot_opts_schema)
+  defp normalize(:record_video, true), do: NimbleOptions.validate!([], @record_video_opts_schema)
   defp normalize(_key, value), do: value
 
   def __validate_assets_dir__(assets_dir) do

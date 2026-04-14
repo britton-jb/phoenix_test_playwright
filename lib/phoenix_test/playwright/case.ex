@@ -102,6 +102,7 @@ defmodule PhoenixTest.Playwright.Case do
     base_url = Application.fetch_env!(:phoenix_test, :base_url)
     context_opts_defaults = [base_url: base_url, locale: "en", user_agent: user_agent, timeout: config[:timeout]]
     context_opts = Keyword.merge(context_opts_defaults, config[:browser_context_opts])
+    context_opts = maybe_add_record_video(context_opts, config)
     {:ok, browser_context} = Browser.new_context(context.browser_id, context_opts)
     register_selector_engines!(browser_context.guid, config)
 
@@ -109,7 +110,24 @@ defmodule PhoenixTest.Playwright.Case do
     {:ok, page} = BrowserContext.new_page(browser_context.guid, page_opts)
     {:ok, _} = Page.update_subscription(page.guid, event: :console, enabled: true, timeout: config[:timeout])
     {:ok, _} = Page.update_subscription(page.guid, event: :dialog, enabled: true, timeout: config[:timeout])
-    on_exit(fn -> spawn(fn -> BrowserContext.close(browser_context.guid, timeout: config[:timeout]) end) end)
+
+    if config[:record_video] do
+      on_exit(fn ->
+        # Close context synchronously so video files are flushed before we move them.
+        # Use a generous timeout since video finalization can take time.
+        try do
+          BrowserContext.close(browser_context.guid, timeout: max(config[:timeout], 5000))
+        rescue
+          _ -> :ok
+        catch
+          _, _ -> :ok
+        end
+
+        maybe_move_video(config, context)
+      end)
+    else
+      on_exit(fn -> spawn(fn -> BrowserContext.close(browser_context.guid, timeout: config[:timeout]) end) end)
+    end
 
     if config[:trace], do: trace(browser_context.tracing.guid, config, context)
 
@@ -169,6 +187,40 @@ defmodule PhoenixTest.Playwright.Case do
     on_exit(fn ->
       Playwright.screenshot(conn, file, config[:screenshot])
     end)
+  end
+
+  defp maybe_add_record_video(context_opts, config) do
+    case config[:record_video] do
+      false ->
+        context_opts
+
+      opts when is_list(opts) ->
+        video_dir = config[:record_video_dir]
+        tmp_dir = Path.join(video_dir, "tmp_#{System.unique_integer([:positive, :monotonic])}")
+        File.mkdir_p!(tmp_dir)
+        video_opts = %{dir: tmp_dir}
+        video_opts = if opts[:size], do: Map.put(video_opts, :size, opts[:size]), else: video_opts
+        Keyword.put(context_opts, :record_video, video_opts)
+    end
+  end
+
+  defp maybe_move_video(config, context) do
+    case config[:record_video] do
+      false ->
+        :ok
+
+      _opts ->
+        video_dir = config[:record_video_dir]
+        tmp_pattern = Path.join(video_dir, "tmp_*/*.webm")
+
+        for video_file <- Path.wildcard(tmp_pattern) do
+          dest = Path.join(video_dir, file_name(".webm", context))
+          File.cp!(video_file, dest)
+          video_file |> Path.dirname() |> File.rm_rf!()
+        end
+
+        :ok
+    end
   end
 
   defp file_name(suffix, %{module: module, test: test}) do
